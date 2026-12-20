@@ -1482,3 +1482,4 @@ measured_at,source,measurement_id,continent,country,city,asn,network,url,status_
 2026-12-20T18:31:15Z,globalping,2FYAKXzIWgnUCYNcS00021inH,AF,NG,Lagos,214354,SiteHUB Agency,https://api.livetennisapi.com/api/public/v1/health,200,807,182,105,112,405,3,LHR,
 2026-12-20T18:31:15Z,globalping,2FYAKXzIWgnUCYNcS00021inH,AF,ZA,Johannesburg,136907,HUAWEI CLOUDS,https://api.livetennisapi.com/api/public/v1/health,200,1770,981,2,10,776,1,JNB,
 2026-12-20T18:31:18Z,github-runner,,,,,,,https://api.livetennisapi.com/api/public/v1/health,200,331,,,,,,SEA,
+2026-12-20T22:29:28Z,github-runner,,,,,,,https://api.livetennisapi.com/api/public/v1/health,200,204,,,,,,LAX,
