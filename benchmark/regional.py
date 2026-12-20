@@ -115,13 +115,37 @@ def rows_from_measurement(body: Mapping[str, Any], url: str, measured_at: str) -
     return rows
 
 
+class RateLimited(RuntimeError):
+    """Globalping answered 429: this address has used its anonymous hourly allowance."""
+
+
+def hours_since_regional(path: str, now: datetime | None = None) -> float | None:
+    """Hours since the newest Globalping row in the data file. None when it holds none.
+
+    The anonymous allowance is counted per address, and a hosted CI runner shares its address
+    with other people's jobs. So one refused run says nothing about our code or the API under
+    test: it is a missing hour. A data file that has had no regional row for many hours is a
+    different thing, and this is how the probe tells the two apart.
+    """
+    newest = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                if row.get("source") == "globalping" and row.get("measured_at", "") > newest:
+                    newest = row["measured_at"]
+    if not newest:
+        return None
+    then = datetime.fromisoformat(newest.replace("Z", "+00:00"))
+    return ((now or datetime.now(timezone.utc)) - then).total_seconds() / 3600.0
+
+
 def globalping_rows(url: str, per_continent: int, http: requests.Session | None = None) -> list[dict[str, Any]]:
     s = http or requests.Session()
     s.headers.setdefault("User-Agent", UA)
     measured_at = _now()
     r = s.post(f"{GLOBALPING}/measurements", json=measurement_request(url, per_continent), timeout=TIMEOUT)
     if r.status_code == 429:
-        raise RuntimeError("Globalping rate limit reached; no regional rows this run")
+        raise RateLimited("Globalping rate limit reached; no regional rows this run")
     r.raise_for_status()
     mid = r.json()["id"]
 
@@ -207,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True, help="CSV to append to")
     p.add_argument("--per-continent", type=int, default=2, help="Globalping probes per continent (default 2)")
     p.add_argument("--no-runner", action="store_true", help="skip the row timed from this machine")
+    p.add_argument("--stale-hours", type=float, default=12.0,
+                   help="a rate-limited run fails only when the file's newest regional row is "
+                        "older than this many hours (default 12)")
     s = sub.add_parser("summarize", help="clean counts per continent, percentiles only from 30 or more")
     s.add_argument("csv")
     a = ap.parse_args(argv)
@@ -224,6 +251,17 @@ def main(argv: list[str] | None = None) -> int:
     status = 0
     try:
         rows += globalping_rows(a.url, a.per_continent)
+    except RateLimited as exc:
+        # A refused run is a missing hour, not a fault. It fails only when the regional rows
+        # have been missing for --stale-hours, which means the refusals are no longer one-offs.
+        age = hours_since_regional(a.out)
+        stale = age is None or age > a.stale_hours
+        seen = "never" if age is None else f"{age:.1f} h ago"
+        print(f"regional: no Globalping rows this run: {exc} (last regional row: {seen})", file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS"):
+            level = "error" if stale else "warning"
+            print(f"::{level}::Globalping refused this run (rate limit). Last regional row: {seen}.")
+        status = 1 if stale else 0
     except (requests.RequestException, RuntimeError, KeyError, ValueError) as exc:
         print(f"regional: no Globalping rows this run: {exc}", file=sys.stderr)
         status = 1

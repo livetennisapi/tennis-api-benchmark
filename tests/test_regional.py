@@ -106,3 +106,74 @@ def test_summary_excludes_non_2xx_and_failed_probes(tmp_path):
     (eu,) = regional.summarize(str(out))
     assert eu["clean"] == 30 and eu["not_clean"] == 2
     assert eu["median_ms"] == 15.0 and eu["p90_ms"] == 27.0
+
+
+# --- a rate-limited run -------------------------------------------------------------------------
+
+class _Refused:
+    status_code = 429
+
+    def raise_for_status(self):
+        raise AssertionError("a 429 is handled before raise_for_status")
+
+
+class _RefusingSession:
+    headers: dict = {}
+
+    def post(self, *a, **k):
+        return _Refused()
+
+
+def _file_with_regional_row(tmp_path, measured_at):
+    path = tmp_path / "probes.csv"
+    regional.append([{"measured_at": measured_at, "source": "globalping", "continent": "EU",
+                      "url": "https://example.org/health", "status_code": 200, "total_ms": 80}], str(path))
+    return str(path)
+
+
+def test_a_429_raises_rate_limited():
+    with pytest.raises(regional.RateLimited):
+        regional.globalping_rows("https://example.org/health", 2, http=_RefusingSession())
+
+
+def test_hours_since_regional_reads_the_newest_globalping_row(tmp_path):
+    from datetime import datetime, timezone
+    path = _file_with_regional_row(tmp_path, "2026-12-20T10:00:00Z")
+    regional.append([{"measured_at": "2026-12-20T12:00:00Z", "source": "runner", "continent": ""}], path)
+    now = datetime(2026, 12, 20, 13, 0, tzinfo=timezone.utc)
+    assert regional.hours_since_regional(path, now) == 3.0, "a runner row is not a regional row"
+    assert regional.hours_since_regional(str(tmp_path / "missing.csv"), now) is None
+
+
+@pytest.mark.parametrize(("hours_ago", "want"), [(2, 0), (30, 1)])
+def test_a_refused_run_fails_only_when_the_regional_rows_are_stale(tmp_path, monkeypatch, hours_ago, want):
+    """One refused run is a missing hour (exit 0, the runner row still lands). Regional rows
+    missing for longer than --stale-hours is a real fault (exit 1)."""
+    from datetime import datetime, timedelta, timezone
+    then = (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    path = _file_with_regional_row(tmp_path, then)
+
+    def refused(url, per_continent, http=None):
+        raise regional.RateLimited("Globalping rate limit reached; no regional rows this run")
+    monkeypatch.setattr(regional, "globalping_rows", refused)
+    monkeypatch.setattr(regional, "runner_row", lambda url: {"measured_at": "2026-12-20T13:00:00Z", "source": "runner"})
+    assert regional.main(["probe", "--url", "https://example.org/health", "--out", path]) == want
+    with open(path, encoding="utf-8", newline="") as f:
+        assert [r["source"] for r in csv.DictReader(f)] == ["globalping", "runner"]
+
+
+def test_a_refused_run_on_an_empty_file_fails(tmp_path, monkeypatch):
+    def refused(url, per_continent, http=None):
+        raise regional.RateLimited("refused")
+    monkeypatch.setattr(regional, "globalping_rows", refused)
+    monkeypatch.setattr(regional, "runner_row", lambda url: {"measured_at": "2026-12-20T13:00:00Z", "source": "runner"})
+    assert regional.main(["probe", "--url", "https://example.org/health", "--out", str(tmp_path / "new.csv")]) == 1
+
+
+def test_any_other_failure_still_fails_the_run(tmp_path, monkeypatch):
+    def broken(url, per_continent, http=None):
+        raise ValueError("unexpected body")
+    monkeypatch.setattr(regional, "globalping_rows", broken)
+    monkeypatch.setattr(regional, "runner_row", lambda url: {"measured_at": "2026-12-20T13:00:00Z", "source": "runner"})
+    path = _file_with_regional_row(tmp_path, "2026-12-20T12:00:00Z")
+    assert regional.main(["probe", "--url", "https://example.org/health", "--out", path]) == 1
