@@ -26,7 +26,7 @@ Each row is one HTTP GET on a new connection, so DNS, TCP and TLS are included. 
 
 GitHub-hosted runners cannot be placed in a region. GitHub's documentation says standard Linux runners run on Azure or AWS and offers no region choice. Larger runners need a Team or Enterprise Cloud plan and are billed by the minute. So the regional rows come from [Globalping](https://globalping.io), a network of probes around the world. Its API is free and needs no account.
 
-Each hourly run asks Globalping for two probes on each of six continents: Europe, North America, South America, Asia, Oceania and Africa. That is 12 tests an hour, inside its anonymous limit of 250 tests an hour. The limit is counted per address, and a hosted runner shares its address with other people's jobs, so now and then Globalping refuses a run (2 of the first 116). That hour has no regional rows. The run fails only when the regional rows have been missing for 12 hours.
+Each hourly run asks Globalping for two probes on each of six continents: Europe, North America, South America, Asia, Oceania and Africa. That is 12 tests an hour, inside its anonymous limit of 250 tests an hour. The limit is counted per address, and a hosted runner shares its address with other people's jobs, so now and then Globalping refuses a run with a 429 or a 403 (3 of the first 121). That hour has no regional rows. The run fails only when the regional rows have been missing for 12 hours.
 
 The runner that runs the workflow also times the URL once. Its location is unknown, so its row says `github-runner` and gives no place. The `edge` column still shows which CDN location answered it.
 

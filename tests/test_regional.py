@@ -136,6 +136,35 @@ def test_a_429_raises_rate_limited():
         regional.globalping_rows("https://example.org/health", 2, http=_RefusingSession())
 
 
+@pytest.mark.parametrize("code", [401, 403])
+def test_a_refused_address_is_treated_like_a_rate_limit(code):
+    """22 December 2026: Globalping answered 403 to a hosted runner and the run failed."""
+    class _Forbidden(_Refused):
+        status_code = code
+
+    class _Session(_RefusingSession):
+        def post(self, *a, **k):
+            return _Forbidden()
+    with pytest.raises(regional.RateLimited, match=f"HTTP {code}"):
+        regional.globalping_rows("https://example.org/health", 2, http=_Session())
+
+
+def test_a_server_error_is_not_a_refusal():
+    import requests
+
+    class _Broken:
+        status_code = 500
+
+        def raise_for_status(self):
+            raise requests.HTTPError("500 Server Error")
+
+    class _Session(_RefusingSession):
+        def post(self, *a, **k):
+            return _Broken()
+    with pytest.raises(requests.HTTPError):
+        regional.globalping_rows("https://example.org/health", 2, http=_Session())
+
+
 def test_hours_since_regional_reads_the_newest_globalping_row(tmp_path):
     from datetime import datetime, timezone
     path = _file_with_regional_row(tmp_path, "2026-12-20T10:00:00Z")
