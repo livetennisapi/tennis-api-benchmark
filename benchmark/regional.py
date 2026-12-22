@@ -116,7 +116,10 @@ def rows_from_measurement(body: Mapping[str, Any], url: str, measured_at: str) -
 
 
 class RateLimited(RuntimeError):
-    """Globalping answered 429: this address has used its anonymous hourly allowance."""
+    """Globalping refused this address: 429 (its anonymous hourly allowance is used up) or
+    401/403 (the address is not served). A hosted CI runner shares its address with other
+    people's jobs, so both say something about the address and nothing about our code or the
+    API under test. 22 December 2026: a run failed on a 403 that the 429 rule did not cover."""
 
 
 def hours_since_regional(path: str, now: datetime | None = None) -> float | None:
@@ -146,6 +149,8 @@ def globalping_rows(url: str, per_continent: int, http: requests.Session | None 
     r = s.post(f"{GLOBALPING}/measurements", json=measurement_request(url, per_continent), timeout=TIMEOUT)
     if r.status_code == 429:
         raise RateLimited("Globalping rate limit reached; no regional rows this run")
+    if r.status_code in (401, 403):
+        raise RateLimited(f"Globalping refused this address (HTTP {r.status_code}); no regional rows this run")
     r.raise_for_status()
     mid = r.json()["id"]
 
@@ -260,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"regional: no Globalping rows this run: {exc} (last regional row: {seen})", file=sys.stderr)
         if os.environ.get("GITHUB_ACTIONS"):
             level = "error" if stale else "warning"
-            print(f"::{level}::Globalping refused this run (rate limit). Last regional row: {seen}.")
+            print(f"::{level}::Globalping refused this run ({exc}). Last regional row: {seen}.")
         status = 1 if stale else 0
     except (requests.RequestException, RuntimeError, KeyError, ValueError) as exc:
         print(f"regional: no Globalping rows this run: {exc}", file=sys.stderr)
